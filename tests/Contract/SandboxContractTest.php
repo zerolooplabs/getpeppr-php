@@ -314,6 +314,7 @@ final class SandboxContractTest extends TestCase
             'sub_tenant.a' => [self::master(), $subTenants['a']->providerDocumentId],
             'sub_tenant.b' => [self::master(), $subTenants['b']->providerDocumentId],
         ];
+        $documents = array_map(static fn (array $entry): ?string => $entry[1], $pending);
         $final = [];
         $deadline = time() + 300;
         while ($pending !== [] && time() < $deadline) {
@@ -330,9 +331,11 @@ final class SandboxContractTest extends TestCase
             }
         }
 
-        self::assertSame([], array_keys($pending), 'still submitted after 5 minutes');
-        foreach ($final as $name => $status) {
-            self::assertSame('delivered', $status, $name);
-        }
+        $ids = 'documents: ' . json_encode($documents, JSON_UNESCAPED_SLASHES | JSON_THROW_ON_ERROR);
+        self::assertSame([], array_keys($pending), 'still submitted after 5 minutes; ' . $ids);
+        // One assertion over every document: a failure lists all of them, not
+        // only the first one, so a provider-wide refusal is not read as one
+        // UBL library's fault.
+        self::assertSame(array_fill_keys(array_keys($final), 'delivered'), $final, 'every accepted document reaches delivered; ' . $ids);
     }
 }
