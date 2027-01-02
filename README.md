@@ -18,11 +18,16 @@ It is a thin PSR-18 client: it uses the HTTP client your application already has
 composer require getpeppr/getpeppr-php
 ```
 
-Version 0.2.2 keeps PHP 8.2 compatibility so everyone on 0.2.x can receive this fix. The next minor release will require PHP 8.3 or later.
-
 If your project has no PSR-18 client yet, add one, for example `composer require guzzlehttp/guzzle`. It is found automatically.
 
 Create an account and a sandbox key (`sk_sandbox_…`) at **[console.getpeppr.dev](https://console.getpeppr.dev/sign-up?source=php)**. Sandbox documents travel on the Peppol test network, to test participants.
+
+## Support
+
+Version 0.2.2 supports PHP **8.2** (the minimum), 8.3, 8.4 and 8.5. The next minor release will require PHP 8.3 or later.
+
+- For package bugs or questions, open a [GitHub issue](https://github.com/zerolooplabs/getpeppr-php/issues). Keep API keys and invoice data out of public issues.
+- For help sending an invoice or with your account, email [support@getpeppr.dev](mailto:support@getpeppr.dev).
 
 ## Send an invoice made with num-num/ubl-invoice
 
