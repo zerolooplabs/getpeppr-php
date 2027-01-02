@@ -7,9 +7,8 @@ namespace Getpeppr\Exception;
 /**
  * The same document was already sent moments ago (`409 invoices_import.duplicate_document`).
  *
- * Nothing was sent this time. This is not a rejection of the document: it
- * announces that the document already left. Do not send it again; read the
- * status of `duplicateOf` and reconcile your invoice with that document.
+ * Nothing was sent this time. Stop all retries for this send, keep its key
+ * and contact support. Check the status of `duplicateOf` when available.
  *
  * The response body of this refusal contains the invoice number. It is
  * neither copied into this exception nor logged: only `duplicateOf` is kept.

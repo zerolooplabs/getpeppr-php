@@ -138,6 +138,16 @@ final class ErrorMatrixTest extends TestCase
     }
 
     #[Test]
+    public function a_request_to_fix_does_not_clear_an_earlier_attempt(): void
+    {
+        $error = ErrorClassifier::fromResponse(Responses::getpeppr(422, 'invoices_import.validation_failed', 'fix_request', false));
+
+        self::assertInstanceOf(InvalidRequestException::class, $error);
+        self::assertStringContainsString('keep the original key', $error->getMessage());
+        self::assertStringContainsString('outcome of every attempt', $error->getMessage());
+    }
+
+    #[Test]
     public function a_provider_failure_does_not_instruct_callers_to_change_account_state(): void
     {
         $error = ErrorClassifier::fromResponse(Responses::getpeppr(502, 'provider.unexpected', 'contact_support', false));
@@ -211,6 +221,8 @@ final class ErrorMatrixTest extends TestCase
         $exception = ErrorClassifier::fromTransportFailure($failure);
 
         self::assertSame(TransportException::class, $exception::class);
+        self::assertStringContainsString('status or webhooks', $exception->getMessage());
+        self::assertStringContainsString('same Idempotency-Key and body', $exception->getMessage());
         self::assertNull($exception->status);
         self::assertNull($exception->resultCode);
         self::assertNull($exception->getPrevious());
@@ -244,6 +256,8 @@ final class ErrorMatrixTest extends TestCase
         $exception = ErrorClassifier::fromResponse(Responses::host($status, 'upstream', ['Retry-After' => '7']));
 
         self::assertSame(TransportException::class, $exception::class);
+        self::assertStringContainsString('status or webhooks', $exception->getMessage());
+        self::assertStringContainsString('same Idempotency-Key and body', $exception->getMessage());
         self::assertSame($status, $exception->status);
         self::assertSame(7, $exception->retryAfter);
     }

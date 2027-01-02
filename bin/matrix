@@ -1,6 +1,6 @@
 #!/usr/bin/env sh
 # Run the CI matrix locally, each PHP version on a clean copy of the repository.
-#   bin/matrix            → 8.3 8.4 8.5, then 8.3 with the lowest dependencies
+#   bin/matrix            → 8.2 8.3 8.4 8.5, then 8.2 with the lowest dependencies
 # Every command's own exit status decides: no pipe hides a failure.
 set -u
 root="$(cd "$(dirname "$0")/.." && pwd)"
@@ -25,6 +25,6 @@ run() {
   fi
 }
 mkdir -p "$root/build"
-for v in 8.3 8.4 8.5; do run "$v" ""; done
-run 8.3 "--prefer-lowest --prefer-stable"
+for v in 8.2 8.3 8.4 8.5; do run "$v" ""; done
+run 8.2 "--prefer-lowest --prefer-stable"
 exit $status

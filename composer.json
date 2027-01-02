@@ -14,7 +14,7 @@
         { "name": "Zero Loop Labs", "homepage": "https://getpeppr.dev" }
     ],
     "require": {
-        "php": "^8.3",
+        "php": "^8.2",
         "ext-hash": "*",
         "ext-json": "*",
         "php-http/discovery": "^1.19",

@@ -18,7 +18,9 @@ It is a thin PSR-18 client: it uses the HTTP client your application already has
 composer require getpeppr/getpeppr-php
 ```
 
-PHP 8.3 or later for 0.3.0. Version 0.2.1 works with PHP 8.2. If your project has no PSR-18 client yet, add one, for example `composer require guzzlehttp/guzzle`. It is found automatically.
+Version 0.2.2 keeps PHP 8.2 compatibility so everyone on 0.2.x can receive this fix. The next minor release will require PHP 8.3 or later.
+
+If your project has no PSR-18 client yet, add one, for example `composer require guzzlehttp/guzzle`. It is found automatically.
 
 Create an account and a sandbox key (`sk_sandbox_…`) at **[console.getpeppr.dev](https://console.getpeppr.dev/sign-up?source=php)**. Sandbox documents travel on the Peppol test network, to test participants.
 
@@ -56,17 +58,18 @@ $xml = (new UblWriter())->export($invoice);
 
 Use the XML from either example above. The following application code assumes you have a stable internal `$invoiceId` and two storage functions of your own. The package does not provide these functions.
 
-- `beginAttempt()` stores the request and a random operation id together if there is no live send. It returns `null` if already sent. For a pending send it commits the attempt count and returns the stored values, even if another worker wrote them. See [Resending safely](#resending-safely).
-- `markSent()` records the document id and marks that operation as sent. An exception leaves the send pending.
+- `beginAttempt()` stores the request and a random operation id together if there is no live send. It returns `null` if the invoice was already sent or retries are on hold. For a pending send it commits the attempt count and returns the stored values, even if another worker wrote them. See [Resending safely](#resending-safely).
+- `markSent()` records the document id and marks that operation as sent. An exception leaves the send pending. Do not retry every pending send automatically. On `DuplicateDocumentException`, stop all retries for that send and contact [support](mailto:support@getpeppr.dev).
 
 ```php
 use Getpeppr\Client;
 
 $getpeppr = new Client((string) getenv('GETPEPPR_API_KEY'));
 $sender = null; // For a platform customer, use the Sender shown below.
-$send = beginAttempt($invoiceId, $xml, 'INV-2026-001.xml', '9925:BE0314595348', $sender);
+$skipValidation = false;
+$send = beginAttempt($invoiceId, $xml, 'INV-2026-001.xml', '9925:BE0314595348', $sender, $skipValidation);
 if ($send === null) {
-    return; // already sent
+    return; // already sent or on hold
 }
 
 $sent = $getpeppr->importInvoice(
@@ -75,6 +78,7 @@ $sent = $getpeppr->importInvoice(
     $send['recipient'],
     sender: $send['sender'],
     idempotencyKey: $send['operationId'],
+    skipValidation: $send['skipValidation'],
 );
 markSent($send['operationId'], $sent->providerDocumentId);
 ```
@@ -150,7 +154,7 @@ API and transport exceptions extend `Getpeppr\Exception\GetpepprException`. Inva
 |---|---|---|
 | `TransportException` | No response arrived (network, timeout), or the API host answered `429`/`5xx` on its own. | The document **may have been sent**. Check the status or webhooks first. Retry only with the same key and body. |
 | `DocumentTooLargeException` | The API host refused a request over the size limit before getpeppr saw it. (When getpeppr refuses it, `request.body_too_large`, you get an `InvalidRequestException`, its parent class.) | Allow about 3 MB for the document. This attempt did not send it. |
-| `DuplicateDocumentException` | The same invoice was already sent moments ago (`409`). | **Do not send it again.** Check the status of `$e->duplicateOf` when available. |
+| `DuplicateDocumentException` | The same invoice was already sent moments ago (`409`). | **Stop all retries for this send.** Check `$e->duplicateOf` if available and [contact support](mailto:support@getpeppr.dev). |
 | `IdempotencyKeyException` | The key was reused for another body, or was blank. | Check the stored request. Never switch keys to bypass a refusal. |
 | `InvalidRequestException` | Check the document or request, e.g. a broken Peppol rule or a `sender` with a standard key. | Keep the request and key. Follow [Resending safely](#resending-safely) before making a correction. |
 | `ContactSupportException` | An account or service issue needs attention. | Keep the request and key. Contact support with the request id. |
@@ -175,7 +179,9 @@ Before the first call, **store one request and one random operation id together 
 
 Atomically increment the attempt count and commit it before each call. If the write fails, stop. Keep the reservation after success to avoid sending a second copy on a later run. Record the time, exception class, `resultCode` and `requestId` when available. The package never retries on its own. Check whether your HTTP client does.
 
-**If you still want the stored invoice sent**, check the status or webhooks after a timeout, unreadable response or uncertain `409`. Retry only with the exact stored request and the same key. A replay can return the original `201` with the same document id. A `409 idempotency.concurrent_request` can mean another attempt is running or its outcome is uncertain, even after a successful send if you lost sending rights. If it persists, contact support.
+**After a timeout, unreadable response or uncertain `409`**, check the status if you have a document id. Without an id, look for a matching webhook. Even if you find no webhook or matching record, the invoice may have gone out.
+
+**If you still want the stored invoice sent** and the error allows a retry, use the exact stored request and the same key. A replay can return the original `201` with the same document id. A `409 idempotency.concurrent_request` can mean another attempt is running or its outcome is uncertain, even after a successful send if you lost sending rights. If it persists, contact support.
 
 **If the invoice needs to change**, never resend it just to find out what happened. That could send it. A retry may fail authentication, eligibility or supplier checks before the API checks the key. Even `idempotency.key_reused` tells you nothing about delivery of the original request.
 
@@ -187,9 +193,7 @@ No exception automatically closes a send. Stop the workers for that invoice befo
 
 Only after closing that send can you store the corrected invoice as a new send with a new key. **In every other case**, keep the original send pending with its key. Send nothing for that invoice under another key. Write to [support@getpeppr.dev](mailto:support@getpeppr.dev) with the operation id, invoice number, time of each attempt and any request ids. Wait for support to confirm the outcome before closing the send.
 
-See the [PHP guide for the manual closure steps](https://getpeppr.dev/docs/php/#closing-a-send).
-
-The duplicate check is a separate safeguard. It looks back 30 days for the same sender, recipient, number and document type. A repeat within 15 minutes under another key or no key can raise `DuplicateDocumentException`. Check `$e->duplicateOf` when available. Later, a second copy can be accepted with `$sent->duplicateOf` pointing to the first. Concurrent calls with different keys can both go through.
+The duplicate check is a separate safeguard. It looks back 30 days for the same sender, recipient, number and document type. A repeat within 15 minutes under another key or no key can raise `DuplicateDocumentException`. On that exception, stop all retries across workers, keep the send pending with its key and write to [support@getpeppr.dev](mailto:support@getpeppr.dev). Even a retry of the refused attempt can send a second copy once the 15 minutes have passed. In that case, `$sent->duplicateOf` can point to the earlier document. Concurrent calls with different keys can both go through.
 
 ## Webhooks
 

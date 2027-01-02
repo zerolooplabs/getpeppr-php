@@ -229,6 +229,8 @@ final class ImportInvoiceTest extends TestCase
             self::assertInstanceOf(\Getpeppr\Exception\GetpepprException::class, $e);
             self::assertSame(201, $e->status);
             self::assertStringContainsString('may have taken effect', $e->getMessage());
+            self::assertStringContainsString('status or webhooks', $e->getMessage());
+            self::assertStringContainsString('same Idempotency-Key and body', $e->getMessage());
         }
     }
 
