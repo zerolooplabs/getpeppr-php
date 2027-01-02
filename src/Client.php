@@ -30,7 +30,7 @@ use Psr\Http\Message\StreamFactoryInterface;
  */
 final class Client
 {
-    public const VERSION = '0.2.1';
+    public const VERSION = '0.2.2';
     public const DEFAULT_BASE_URL = 'https://api.getpeppr.dev/v1';
 
     /** Wrapped so that var_dump, print_r, var_export and serialize never show it. */
@@ -71,8 +71,8 @@ final class Client
      *
      * @param string $ubl The XML document, exactly as generated.
      * @param Sender|null $sender Send for one of your platform's customers (master key).
-     * @param string|null $idempotencyKey An opaque id created once per logical send and stored with the
-     *                                     invoice; reuse it only to resend exactly the same request.
+     * @param string|null $idempotencyKey Store one opaque id atomically with the exact request before sending.
+     *                                     Reuse both unchanged for retries. See "Resending safely" in the README.
      * @param bool $skipValidation Bypass the Peppol rulebooks for this call (`x-skip-validation: true`).
      */
     public function importInvoice(
@@ -293,8 +293,8 @@ final class Client
         throw new UnreadableResponseException(
             sprintf(
                 'The request succeeded (HTTP %d) but its response could not be read. It may have taken effect: '
-                . 'check before repeating it (for a send, read the document status or resend with the same Idempotency-Key), '
-                . 'and quote the request id to support.',
+                . 'for a send, check the status or webhooks first. Retry only with the same Idempotency-Key and body. '
+                . 'Quote the request id to support.',
                 $status,
             ),
             status: $status,

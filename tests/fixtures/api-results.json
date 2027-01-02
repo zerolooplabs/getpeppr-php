@@ -1,7 +1,7 @@
 {
     "source": {
         "file": "packages/website/src/data/api-results.generated.ts",
-        "commit": "e44c14e1a",
+        "commit": "fbd0c63030d9eec9244527151003996b72a47e66",
         "published": "https://getpeppr.dev/docs/api-results/",
         "operations": [
             "POST /v1/invoices/import",
@@ -198,6 +198,16 @@
             "scope": "route",
             "operations": [
                 "GET /v1/invoices/{id}"
+            ]
+        },
+        {
+            "code": "invoices.recipient_identifier_check_digit_invalid",
+            "status": 422,
+            "retryable": false,
+            "remediation": "fix_request",
+            "scope": "route",
+            "operations": [
+                "POST /v1/invoices/import"
             ]
         },
         {
@@ -521,6 +531,16 @@
             ]
         },
         {
+            "code": "legal_entities.fr_annuaire_production_unavailable",
+            "status": 422,
+            "retryable": false,
+            "remediation": "contact_support",
+            "scope": "route",
+            "operations": [
+                "POST /v1/legal-entities"
+            ]
+        },
+        {
             "code": "legal_entities.france_identifier_order",
             "status": 400,
             "retryable": false,
@@ -790,6 +810,16 @@
             "operations": [
                 "GET /v1/invoices/{id}",
                 "POST /v1/invoices/import",
+                "POST /v1/legal-entities"
+            ]
+        },
+        {
+            "code": "provider.capacity_reached",
+            "status": 503,
+            "retryable": false,
+            "remediation": "contact_support",
+            "scope": "route",
+            "operations": [
                 "POST /v1/legal-entities"
             ]
         },

@@ -2,13 +2,13 @@
 
 Send the UBL invoices you already generate in PHP over the Peppol network.
 
-You build the invoice with [`num-num/ubl-invoice`](https://github.com/num-num/ubl-invoice), [`josemmo/einvoicing`](https://github.com/josemmo/einvoicing) or any other tool. This package hands the XML to [getpeppr](https://getpeppr.dev), which validates it against the official Peppol rulebooks and delivers it to the recipient's access point. It does not generate, rewrite or repair your document.
+You build the invoice with [`num-num/ubl-invoice`](https://github.com/num-num/ubl-invoice), [`josemmo/einvoicing`](https://github.com/josemmo/einvoicing) or any other tool. This package hands the XML to [getpeppr](https://getpeppr.dev), which checks it against the Peppol rulebooks by default and submits it for delivery to the recipient's access point. The package does not generate, rewrite or repair your document.
 
 - **Send** a UBL Invoice or CreditNote, for your own company or for one of your platform's customers.
 - **Read** a document's status.
 - **Manage** your platform's customers (Legal Entities).
 - **Verify** webhook signatures without writing cryptography.
-- **Know what to do** when a call fails: the exception class tells you whether resending can succeed.
+- **Handle errors** using the exception class, result code and request id.
 
 It is a thin PSR-18 client: it uses the HTTP client your application already has (Guzzle, Symfony HttpClient, …), and it never retries on its own.
 
@@ -18,14 +18,15 @@ It is a thin PSR-18 client: it uses the HTTP client your application already has
 composer require getpeppr/getpeppr-php
 ```
 
-PHP 8.2 or later. If your project has no PSR-18 client yet, add one, for example `composer require guzzlehttp/guzzle`. It is found automatically.
+Version 0.2.2 keeps PHP 8.2 compatibility so everyone on 0.2.x can receive this fix. The next minor release will require PHP 8.3 or later.
+
+If your project has no PSR-18 client yet, add one, for example `composer require guzzlehttp/guzzle`. It is found automatically.
 
 Create an account and a sandbox key (`sk_sandbox_…`) at **[console.getpeppr.dev](https://console.getpeppr.dev/sign-up?source=php)**. Sandbox documents travel on the Peppol test network, to test participants.
 
 ## Send an invoice made with num-num/ubl-invoice
 
 ```php
-use Getpeppr\Client;
 use NumNum\UBL;
 
 $invoice = (new UBL\Invoice())
@@ -35,26 +36,11 @@ $invoice = (new UBL\Invoice())
     // … supplier, customer, lines and totals, as you already do
 ;
 $xml = (new UBL\Generator())->invoice($invoice, 'EUR');
-
-$getpeppr = new Client((string) getenv('GETPEPPR_API_KEY'));
-
-// One opaque id per logical send, created once and stored with the invoice
-// BEFORE the call, so that a retry of this send reuses it (see "Resending safely").
-$operationId = bin2hex(random_bytes(16));
-
-$sent = $getpeppr->importInvoice(
-    $xml,
-    'INV-2026-001.xml',
-    '9925:BE0314595348',               // the recipient's Peppol id, scheme:identifier
-    idempotencyKey: $operationId,
-);
-
-echo $sent->providerDocumentId; // read its status with getInvoice()
 ```
 
-The recipient id, the third argument, is the only thing that decides where the document goes. If it disagrees with the customer address written in the document, the send still goes through and `$sent->warnings` says so (`recipient_endpoint_mismatch`).
+Pass the generated XML to [Send the stored invoice](#send-the-stored-invoice).
 
-Complete, runnable scripts: [`examples/send-with-num-num.php`](examples/send-with-num-num.php) and [`examples/send-with-josemmo.php`](examples/send-with-josemmo.php).
+The sandbox demos [`send-with-num-num.php`](examples/send-with-num-num.php) and [`send-with-josemmo.php`](examples/send-with-josemmo.php) start a **new send** each time. Do not rerun them to retry a send.
 
 ## Send an invoice made with josemmo/einvoicing
 
@@ -66,9 +52,38 @@ use Einvoicing\Writers\UblWriter;
 $invoice = new Invoice(Peppol::class);
 // … number, seller, buyer, lines, as you already do
 $xml = (new UblWriter())->export($invoice);
-
-$sent = $getpeppr->importInvoice($xml, 'F-2026-001.xml', '9925:BE0314595348', idempotencyKey: $operationId); // created once, stored with the invoice
 ```
+
+## Send the stored invoice
+
+Use the XML from either example above. The following application code assumes you have a stable internal `$invoiceId` and two storage functions of your own. The package does not provide these functions.
+
+- `beginAttempt()` stores the request and a random operation id together if there is no live send. It returns `null` if the invoice was already sent or retries are on hold. For a pending send it commits the attempt count and returns the stored values, even if another worker wrote them. See [Resending safely](#resending-safely).
+- `markSent()` records the document id and marks that operation as sent. An exception leaves the send pending. Do not retry every pending send automatically. On `DuplicateDocumentException`, stop all retries for that send and contact [support](mailto:support@getpeppr.dev).
+
+```php
+use Getpeppr\Client;
+
+$getpeppr = new Client((string) getenv('GETPEPPR_API_KEY'));
+$sender = null; // For a platform customer, use the Sender shown below.
+$skipValidation = false;
+$send = beginAttempt($invoiceId, $xml, 'INV-2026-001.xml', '9925:BE0314595348', $sender, $skipValidation);
+if ($send === null) {
+    return; // already sent or on hold
+}
+
+$sent = $getpeppr->importInvoice(
+    $send['xml'],
+    $send['filename'],
+    $send['recipient'],
+    sender: $send['sender'],
+    idempotencyKey: $send['operationId'],
+    skipValidation: $send['skipValidation'],
+);
+markSent($send['operationId'], $sent->providerDocumentId);
+```
+
+The third argument, the recipient's Peppol id (`scheme:identifier`), decides where the document goes. If it disagrees with the customer address in the XML, an accepted import carries a `recipient_endpoint_mismatch` warning in `$sent->warnings`.
 
 ## Read the status
 
@@ -78,7 +93,7 @@ $document = $getpeppr->getInvoice($sent->providerDocumentId);
 echo $document->status; // submitted, delivered, accepted, rejected, failed, …
 ```
 
-A successful send means getpeppr accepted the document for transmission, not that it was delivered. Read the status, or listen to the `invoice.*` [webhooks](#webhooks).
+A successful import means getpeppr accepted the document for transmission. Delivery can still fail. Read the status, or listen to the `invoice.*` [webhooks](#webhooks).
 
 ## Platforms: send for your customers
 
@@ -96,16 +111,14 @@ $customer = $getpeppr->createLegalEntity([
 ]);
 // $customer->created is false when that externalId already existed.
 
-$getpeppr->importInvoice($xml, 'INV-8412-001.xml', '9925:BE0314595348',
-    sender: Sender::externalSubTenant('customer_8412'), // or Sender::legalEntity($customer->id)
-    idempotencyKey: $operationId,                       // created once, stored with the invoice
-);
+// Use this instead of null in "Send the stored invoice".
+$sender = Sender::externalSubTenant('customer_8412'); // or Sender::legalEntity($customer->id)
 
 $page = $getpeppr->listLegalEntities(externalId: 'customer_8412');
 $one  = $getpeppr->getLegalEntity($customer->id);
 ```
 
-The supplier written in the document must be that customer: getpeppr never rewrites your document, so a disagreement is refused. A standard key that names a sender is refused with `403`. In the sandbox you can test without a real company: see [the sandbox pilot guide](https://getpeppr.dev/docs/platform/sandbox-pilot/).
+Wait for the customer to reach `active` before sending. The supplier written in the document must be that customer: getpeppr never rewrites your document, so a disagreement is refused. With a standard key, omit `sender` to send for your own company. Naming a sender raises `InvalidRequestException` (`403 authz.scope_denied`). In the sandbox you can test without a real company: see [the sandbox pilot guide](https://getpeppr.dev/docs/platform/sandbox-pilot/).
 
 ### Send-only (Belgium)
 
@@ -131,76 +144,56 @@ if ($customer->status === 'suspended') {
 }
 ```
 
-`networkRole`, `customerReference`, `receiving`, `suspension` and `authorisation` are read-only and never filled in: an absent `networkRole` is `null` (unknown, not `send_and_receive`), and a `receiving`, `suspension` or `authorisation` with any malformed member is `null` as a whole, its raw value still in `toArray()`. Their vocabularies are open strings. In production a send-only customer does not reach `active` and cannot send yet: the authorisation it needs is not open. In the sandbox its authorisation is simulated and its receiving is checked on the Peppol test network within minutes: a test-range number that no access point serves ends `suspended`, while getpeppr's sandbox proof identity `0208:0000146389` counts as received elsewhere, becomes `active` and can send to a test buyer. Once it is `active`, a send while it is `suspended` throws `ContactSupportException` (`invoices.sender_sending_suspended`), and in its first 30 days a 51st document in one UTC day throws `RetryableException` (`invoices.send_only_daily_limit`, `retryAfter` up to the next 00:00 UTC). The rules, in order, are on [the Legal Entities page](https://getpeppr.dev/docs/platform/legal-entities/#network-role).
+`networkRole`, `customerReference`, `receiving`, `suspension` and `authorisation` are read-only and never filled in: an absent `networkRole` is `null` (unknown, not `send_and_receive`), and a `receiving`, `suspension` or `authorisation` with any malformed member is `null` as a whole, its raw value still in `toArray()`. Their vocabularies are open strings. In production a send-only customer does not reach `active` and cannot send yet: the authorisation it needs is not open. In the sandbox its authorisation is simulated and its receiving is checked on the Peppol test network within minutes: a test-range number that no access point serves ends `suspended`, while getpeppr's sandbox proof identity `0208:0000146389` counts as received elsewhere, becomes `active` and can send to a test buyer. A send while the customer is suspended throws `ContactSupportException` (`invoices.sender_sending_suspended`). For the first 30 days after activation the limit is 50 documents per UTC day. The next send throws `RetryableException` (`invoices.send_only_daily_limit`, with `retryAfter` until midnight UTC). The sandbox limit does not apply when the latest signed Platform agreement includes unlimited test documents. The rules, in order, are on [the Legal Entities page](https://getpeppr.dev/docs/platform/legal-entities/#network-role).
 
 ## When a call fails
 
-Every exception extends `Getpeppr\Exception\GetpepprException`. Its class tells you what to do:
+API and transport exceptions extend `Getpeppr\Exception\GetpepprException`. Invalid arguments can raise `\InvalidArgumentException` before the call. A refusal only describes the attempt that received it.
 
 | Exception | What happened | What to do |
 |---|---|---|
-| `TransportException` | No response arrived (network, timeout), or the API host answered `429`/`5xx` on its own. | The document **may have been sent**. Resend later with the **same** idempotency key, never a new one. |
-| `DocumentTooLargeException` | The API host refused a request over the size limit before getpeppr saw it. (When getpeppr refuses it, `request.body_too_large`, you get an `InvalidRequestException`, its parent class.) | At most about 3 MB of document. Nothing was sent. |
-| `DuplicateDocumentException` | The same invoice was already sent moments ago (`409`). | **Do not send it again.** Read the status of `$e->duplicateOf`, the document that already left. |
-| `IdempotencyKeyException` | The key was reused for another body, or was blank. | Fix the key: one key is one operation. |
-| `InvalidRequestException` | The request or the document must be fixed, e.g. a Peppol rule is broken (`invoices_import.validation_failed`). | Fix what the result code names: the document, or the request around it (for example `sender` sent with a standard key). Send a corrected invoice under a new idempotency key. |
-| `ContactSupportException` | The account cannot do this right now (identity not verified, platform contract not active, master key needed, …). | **The document is not at fault.** Keep it, and resend it once the account state has changed. |
+| `TransportException` | No response arrived (network, timeout), or the API host answered `429`/`5xx` on its own. | The document **may have been sent**. Check the status or webhooks first. Retry only with the same key and body. |
+| `DocumentTooLargeException` | The API host refused a request over the size limit before getpeppr saw it. (When getpeppr refuses it, `request.body_too_large`, you get an `InvalidRequestException`, its parent class.) | Allow about 3 MB for the document. This attempt did not send it. |
+| `DuplicateDocumentException` | The same invoice was already sent moments ago (`409`). | **Stop all retries for this send.** Check `$e->duplicateOf` if available and [contact support](mailto:support@getpeppr.dev). |
+| `IdempotencyKeyException` | The key was reused for another body, or was blank. | Check the stored request. Never switch keys to bypass a refusal. |
+| `InvalidRequestException` | Check the document or request, e.g. a broken Peppol rule or a `sender` with a standard key. | Keep the request and key. Follow [Resending safely](#resending-safely) before making a correction. |
+| `ContactSupportException` | An account or service issue needs attention. | Keep the request and key. Contact support with the request id. |
 | `AuthenticationException` | The API key was refused. | Check the key. |
-| `RetryableException` | A temporary refusal getpeppr announced (rate limit, validator unavailable, …). | Resend later with the same key, after `$e->retryAfter` seconds when set. |
+| `RetryableException` | The API allows a retry, e.g. a rate limit, `502 provider.unavailable` or `409 idempotency.concurrent_request`. | Check for a receipt first. If you retry, use the same key and body and wait `$e->retryAfter` seconds when set. |
 | `UnsupportedOperationException` | The operation is not supported. | Do not resend. |
-| `RequestNotSentException` | Your PSR-7/PSR-17 implementation could not build the request. | **Nothing was sent.** Fix the HTTP setup, then send again; the same idempotency key is fine. |
-| `UnreadableResponseException` | The call succeeded but its response could not be read. | It **may have taken effect**: read the status, or resend with the same key, which never sends it twice (see [Resending safely](#resending-safely)). |
+| `RequestNotSentException` | Your PSR-7/PSR-17 implementation could not build the request. | This attempt sent nothing. Fix the HTTP setup and reuse the stored request and key. |
+| `UnreadableResponseException` | The call succeeded but its response could not be read. | It **may have taken effect**. Check the status or webhooks before retrying with the same key and body. |
 | `GetpepprException` itself | A response this version cannot interpret. | Do not guess: keep the document and quote `$e->requestId` to support. |
 
-The family comes from the `Getpeppr-Remediation` header the API sends, not from `retryable` alone: a rejected document and an account that may not send both say `retryable: false`, and they call for opposite actions. `DocumentTooLargeException` is also an `InvalidRequestException`.
+The API sends `Getpeppr-Remediation`. Check the exception class and `resultCode`, since the HTTP status and `retryable` flag alone can mislead. For example, `502 provider.unexpected` requires support, while `502 provider.unavailable` allows a retry. A host 502 without a result code raises `TransportException`. Duplicate documents and misused keys have their own exceptions. `DocumentTooLargeException` is also an `InvalidRequestException`.
 
-Each exception also exposes `status`, `resultCode` (for example `invoices_import.validation_failed`), `remediation`, `retryable`, `requestId`, `resultDocs` (a link to the [result catalogue](https://getpeppr.dev/docs/api-results/)), `retryAfter`, `publicMessage` (the catalogue's fixed sentence) and `vercelId` (when the host answered without getpeppr). Any of them may be `null`.
+A recipient SIREN that fails its check digit can cause `422 invoices.recipient_identifier_check_digit_invalid` in production (`InvalidRequestException`). An already claimed key goes through the replay checks instead. In the sandbox, look for `recipient_siren_check_digit` in the warnings of an accepted import.
 
-```php
-use Getpeppr\Exception;
+Each `GetpepprException` also exposes `status`, `resultCode` (for example `invoices_import.validation_failed`), `remediation`, `retryable`, `requestId`, `resultDocs` (a link to the [result catalogue](https://getpeppr.dev/docs/api-results/)), `retryAfter`, `publicMessage` (the catalogue's fixed sentence) and `vercelId` (when the host answered without getpeppr). Any of them may be `null`.
 
-try {
-    $sent = $getpeppr->importInvoice($xml, $filename, $recipient, idempotencyKey: $operationId);
-} catch (Exception\DuplicateDocumentException $e) {
-    markAsSent($invoice, $e->duplicateOf);              // it already left
-} catch (Exception\TransportException | Exception\RetryableException $e) {
-    retryLater($invoice, $operationId, $e->retryAfter); // same key
-} catch (Exception\ContactSupportException $e) {
-    holdUntilAccountReady($invoice, $e->resultCode);    // keep the document
-} catch (Exception\InvalidRequestException $e) {
-    markAsRejected($invoice, $e->resultCode, $e->resultDocs); // fix it, send it under a new key
-}
-```
-
-**What an exception never contains:** your API key, the document (raw or base64), the sender, the invoice number, the idempotency key or the response body. The message is built from the response headers only, the PSR-18 exception is not chained (it may carry your request), and the package's parameters are marked `#[\SensitiveParameter]` so they stay out of stack traces. The package writes no logs. The rules a rejected document broke are therefore not on the exception: open `resultDocs`, or check the document against the [validation endpoint](https://getpeppr.dev/reference).
+**What the package keeps out of exceptions:** your API key, the document (raw or base64), the sender, the invoice number, the idempotency key or the response body. The message is built from the response headers only, the PSR-18 exception is not chained (it may carry your request), and the package's parameters are marked `#[\SensitiveParameter]` so they stay out of stack traces. The package writes no logs. The rules a rejected document broke are therefore not on the exception: open `resultDocs`, or check the document against the [validation endpoint](https://getpeppr.dev/reference).
 
 ## Resending safely
 
-The package never retries by itself. When you retry, the idempotency key decides whether the API sees a retry or a new send.
+Before the first call, **store one request and one random operation id together in a single atomic write**. Use a database uniqueness constraint for one live send per invoice, scoped to the customer on a platform. Both `pending` and `sent` count as live. Only `closed` frees the slot. Call the API only for a pending send. Concurrent workers must read the same stored record. Save the exact XML, file name, recipient, any `sender` and the validation setting. Never derive the key from the invoice number. Different customers may use the same number.
 
-- **Use an opaque operation id**, for example a UUID, created once per logical send and stored with the invoice before the call. Reuse it only to resend exactly the same request:
+Atomically increment the attempt count and commit it before each call. If the write fails, stop. Keep the reservation after success to avoid sending a second copy on a later run. Record the time, exception class, `resultCode` and `requestId` when available. The package never retries on its own. Check whether your HTTP client does.
 
-```php
-// $invoice is your own record. The id is created on the first attempt and reloaded on every retry.
-$invoice->getpepprOperationId ??= bin2hex(random_bytes(16));
-$repository->save($invoice);
+**After a timeout, unreadable response or uncertain `409`**, check the status if you have a document id. Without an id, look for a matching webhook. Even if you find no webhook or matching record, the invoice may have gone out.
 
-$sent = $getpeppr->importInvoice($xml, $filename, $recipient, idempotencyKey: $invoice->getpepprOperationId);
-```
+**If you still want the stored invoice sent** and the error allows a retry, use the exact stored request and the same key. A replay can return the original `201` with the same document id. A `409 idempotency.concurrent_request` can mean another attempt is running or its outcome is uncertain, even after a successful send if you lost sending rights. If it persists, contact support.
 
-- **Do not derive the key from the invoice number.** Once a request was sent with a key, that key belongs to it for good, across all your API keys and legal entities. On a platform, two of your customers may use the same invoice number, and the second legitimate send would be refused.
-- Same key, same body: never a second document. You get `201` for the same document, with the same `$sent->providerDocumentId`. While another attempt under that key is still running, you get `RetryableException` (result code `idempotency.concurrent_request`) instead: retry later with the same key. Sent from another of your API keys within 15 minutes, the resend gets `DuplicateDocumentException`, naming the document.
-- After a `TransportException`, the invoice may or may not have gone out. Resend the same body with the same key: you get the `201` of the document if it went out, never a second copy. Keep the body identical until you have an answer.
-- Same key, different body: `IdempotencyKeyException` (`idempotency.key_reused`), and nothing is sent. A corrected invoice is a new send: give it a new operation id. Once getpeppr has tried to send a request, its key stays bound to it even if the network refuses the document.
-- Rarely, the network already holds a document under your key that getpeppr cannot attribute to your request. The key then stays blocked, and nothing is sent, until support reconciles it: if the same request keeps getting `RetryableException`, quote `$e->requestId` to support.
-- Like any request, a resend can also meet a refusal raised before these checks, for example `AuthenticationException`, `ContactSupportException` (production eligibility checks), or `RetryableException` for a rate limit or for result code `idempotency.cache_unreadable` when the key cannot be verified. Nothing is sent then: once the cause is cleared, resend with the same key.
+**If the invoice needs to change**, never resend it just to find out what happened. That could send it. A retry may fail authentication, eligibility or supplier checks before the API checks the key. Even `idempotency.key_reused` tells you nothing about delivery of the original request.
 
-What the API does on top, which you do not have to reimplement:
+No exception automatically closes a send. Stop the workers for that invoice before checking the attempt history. You can close a pending send yourself **only when all three conditions hold**:
 
-- The same invoice (same sender, recipient, number, invoice or credit note) sent again **within 15 minutes**, under another key or none, is refused with `DuplicateDocumentException`. Nothing was sent.
-- **After 15 minutes**, it is accepted and `$sent->duplicateOf` names the earlier document: a second copy was accepted for transmission. Check it.
-- Two requests sent at the same instant under two different keys are not serialised: each can pass. Reuse one key for the retries of a send.
-- The duplicate check looks back 30 days.
+1. There was exactly one attempt.
+2. Your HTTP client does not retry automatically.
+3. That attempt returned `invoices_import.validation_failed` in `$e->resultCode`. This check runs before the API claims the send or contacts the access point.
+
+Only after closing that send can you store the corrected invoice as a new send with a new key. **In every other case**, keep the original send pending with its key. Send nothing for that invoice under another key. Write to [support@getpeppr.dev](mailto:support@getpeppr.dev) with the operation id, invoice number, time of each attempt and any request ids. Wait for support to confirm the outcome before closing the send.
+
+The duplicate check is a separate safeguard. It looks back 30 days for the same sender, recipient, number and document type. A repeat within 15 minutes under another key or no key can raise `DuplicateDocumentException`. On that exception, stop all retries across workers, keep the send pending with its key and write to [support@getpeppr.dev](mailto:support@getpeppr.dev). Even a retry of the refused attempt can send a second copy once the 15 minutes have passed. In that case, `$sent->duplicateOf` can point to the earlier document. Concurrent calls with different keys can both go through.
 
 ## Webhooks
 
@@ -240,7 +233,7 @@ http_response_code(200);
 
 If the effect cannot live in the same transaction (an email, a call to another service), delete the reservation when handling fails, so that the next delivery is not mistaken for a duplicate.
 
-`verify()` checks the HMAC-SHA256 signature in constant time and refuses a timestamp more than 300 seconds away (`toleranceSeconds:` changes it). It proves the event comes from getpeppr and is recent; it cannot prove it is new, so a legitimate redelivery verifies too. Any answer other than `2xx`, or no answer within 5 seconds, makes getpeppr deliver again after 1, 5 and 30 minutes. A runnable endpoint: [`examples/webhook-endpoint.php`](examples/webhook-endpoint.php). Event types: [getpeppr.dev/docs/webhooks](https://getpeppr.dev/docs/webhooks).
+`verify()` checks the HMAC-SHA256 signature in constant time and refuses a timestamp more than 300 seconds away (`toleranceSeconds:` changes it). It proves the event comes from getpeppr and is recent; it cannot prove it is new, so a legitimate redelivery verifies too. After a failed delivery (non-2xx or a 5-second timeout), getpeppr schedules up to three retries with delays of 1, 5 and 30 minutes. A runnable endpoint: [`examples/webhook-endpoint.php`](examples/webhook-endpoint.php). Event types: [getpeppr.dev/docs/webhooks](https://getpeppr.dev/docs/webhooks).
 
 ## Configuration
 
@@ -262,7 +255,7 @@ Every result (`ImportResult`, `Invoice`, `LegalEntity`, `LegalEntityList`) expos
 
 - This package sends UBL you already have. To send invoices described as JSON, use the API directly or the [TypeScript SDK](https://www.npmjs.com/package/@getpeppr/sdk).
 - Countries and document types depend on the getpeppr service, not on this package: see [getpeppr.dev/countries](https://getpeppr.dev/countries).
-- Version 0.x: the interface may still change between minor versions. PHP 8.2 is supported until its security support ends; the first release after 31 December 2026 requires PHP 8.3.
+- Version 0.x: the interface may still change between minor versions.
 
 ## Links
 

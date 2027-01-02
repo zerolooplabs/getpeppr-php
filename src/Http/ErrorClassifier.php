@@ -53,7 +53,7 @@ final class ErrorClassifier
         // request, its body and its Authorization header. Only its class is kept.
         return new TransportException(sprintf(
             'No response was received from getpeppr (%s). The request may have taken effect: '
-            . 'for a send, resend with the same Idempotency-Key, never a new one. The package does not retry on its own.',
+            . 'for a send, check the status or webhooks first. Retry only with the same Idempotency-Key and body.',
             $failure::class,
         ));
     }
@@ -71,7 +71,7 @@ final class ErrorClassifier
             }
             if ($status === 429 || $status >= 500) {
                 return self::build(TransportException::class, $status, $headers,
-                    'The API host answered without a getpeppr result. Retry later; for a send, reuse the same Idempotency-Key.');
+                    'The API host answered without a getpeppr result. For a send, check the status or webhooks first. Retry only with the same Idempotency-Key and body.');
             }
 
             return self::build(GetpepprException::class, $status, $headers,
@@ -95,13 +95,13 @@ final class ErrorClassifier
 
         return match ($headers->remediation) {
             'fix_request' => self::build(InvalidRequestException::class, $status, $headers,
-                'The request must be fixed (for a send: the document or its envelope). Resending it unchanged fails the same way.'),
+                'Check the request. For a send, keep the original key until you have established the outcome of every attempt.'),
             'contact_support' => self::build(ContactSupportException::class, $status, $headers,
-                'Not a fault of the request itself: the account cannot do this right now. Keep what you were sending and repeat it once the account state has changed.'),
+                'Contact support with the request id. For a send, keep the original request and idempotency key.'),
             'authenticate' => self::build(AuthenticationException::class, $status, $headers,
                 'The API key was refused.'),
             'retry', 'retry_after' => self::build(RetryableException::class, $status, $headers,
-                'Temporary refusal. Retry later; for a send, reuse the same Idempotency-Key.'),
+                'Retry later. For a send, check the status or webhooks first and retry only with the same Idempotency-Key and body.'),
             'none' => self::build(UnsupportedOperationException::class, $status, $headers,
                 'This operation is not supported. Do not resend.'),
             default => self::build(GetpepprException::class, $status, $headers,

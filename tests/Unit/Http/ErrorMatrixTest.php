@@ -115,6 +115,46 @@ final class ErrorMatrixTest extends TestCase
         self::assertSame('contact_support', $byCode['invoices_import.platform_billing_not_active']['remediation'] ?? null);
         self::assertSame(403, $byCode['authz.scope_denied']['status'] ?? null);
         self::assertSame('contact_support', $byCode['authz.master_key_required']['remediation'] ?? null);
+        self::assertSame('fix_request', $byCode['authz.scope_denied']['remediation']);
+        self::assertSame('fix_request', $byCode['invoices.recipient_identifier_check_digit_invalid']['remediation'] ?? null);
+        self::assertSame('contact_support', $byCode['legal_entities.fr_annuaire_production_unavailable']['remediation'] ?? null);
+        self::assertSame('contact_support', $byCode['provider.capacity_reached']['remediation'] ?? null);
+        self::assertSame('retry', $byCode['provider.unavailable']['remediation'] ?? null);
+        self::assertSame('retry', $byCode['idempotency.concurrent_request']['remediation'] ?? null);
+    }
+
+    #[Test]
+    public function a_retryable_send_can_have_an_uncertain_outcome_even_without_the_message_header(): void
+    {
+        foreach (['idempotency.concurrent_request' => 409, 'provider.unavailable' => 502] as $code => $status) {
+            $response = Responses::getpeppr($status, $code, 'retry', true)->withoutHeader('Getpeppr-Result-Message');
+            $error = ErrorClassifier::fromResponse($response);
+
+            self::assertInstanceOf(RetryableException::class, $error);
+            self::assertStringNotContainsString('refusal', $error->getMessage());
+            self::assertStringContainsString('status or webhooks', $error->getMessage());
+            self::assertStringContainsString('same Idempotency-Key and body', $error->getMessage());
+        }
+    }
+
+    #[Test]
+    public function a_request_to_fix_does_not_clear_an_earlier_attempt(): void
+    {
+        $error = ErrorClassifier::fromResponse(Responses::getpeppr(422, 'invoices_import.validation_failed', 'fix_request', false));
+
+        self::assertInstanceOf(InvalidRequestException::class, $error);
+        self::assertStringContainsString('keep the original key', $error->getMessage());
+        self::assertStringContainsString('outcome of every attempt', $error->getMessage());
+    }
+
+    #[Test]
+    public function a_provider_failure_does_not_instruct_callers_to_change_account_state(): void
+    {
+        $error = ErrorClassifier::fromResponse(Responses::getpeppr(502, 'provider.unexpected', 'contact_support', false));
+
+        self::assertInstanceOf(ContactSupportException::class, $error);
+        self::assertStringContainsString('support', $error->getMessage());
+        self::assertStringNotContainsString('account state', $error->getMessage());
     }
 
     #[Test]
@@ -181,6 +221,8 @@ final class ErrorMatrixTest extends TestCase
         $exception = ErrorClassifier::fromTransportFailure($failure);
 
         self::assertSame(TransportException::class, $exception::class);
+        self::assertStringContainsString('status or webhooks', $exception->getMessage());
+        self::assertStringContainsString('same Idempotency-Key and body', $exception->getMessage());
         self::assertNull($exception->status);
         self::assertNull($exception->resultCode);
         self::assertNull($exception->getPrevious());
@@ -214,6 +256,8 @@ final class ErrorMatrixTest extends TestCase
         $exception = ErrorClassifier::fromResponse(Responses::host($status, 'upstream', ['Retry-After' => '7']));
 
         self::assertSame(TransportException::class, $exception::class);
+        self::assertStringContainsString('status or webhooks', $exception->getMessage());
+        self::assertStringContainsString('same Idempotency-Key and body', $exception->getMessage());
         self::assertSame($status, $exception->status);
         self::assertSame(7, $exception->retryAfter);
     }
