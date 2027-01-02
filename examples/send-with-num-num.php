@@ -68,7 +68,9 @@ if (!is_string($xml)) {
     exit(1);
 }
 
-// Create the operation id once and store it with the invoice: reuse it only to resend this exact request.
+// Each run starts a new sandbox send. Do not rerun this script to retry.
+// In your app, store the key and request together atomically before the first
+// call and reload both unchanged for retries. See "Resending safely" in the README.
 $operationId = bin2hex(random_bytes(16));
 
 $getpeppr = new Client((string) getenv('GETPEPPR_API_KEY'));

@@ -7,9 +7,9 @@ namespace Getpeppr\Exception;
 /**
  * The request or the document must be fixed (remediation `fix_request`).
  *
- * Fix the request: a corrected document is a new send, under a new
- * Idempotency-Key. Typical causes: a
- * Peppol rule violated (`invoices_import.validation_failed`), a wrong
+ * A refusal says nothing about earlier attempts. Keep the key and follow
+ * "Resending safely" in the README before correcting a send.
+ * Typical causes include a broken Peppol rule (`invoices_import.validation_failed`), a wrong
  * recipient or supplier identity, or a standard key sending `sender`
  * (`403 authz.scope_denied`).
  */

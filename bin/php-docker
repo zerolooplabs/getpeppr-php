@@ -1,6 +1,6 @@
 #!/usr/bin/env sh
 # Run a command in the pinned PHP development image, from the repository root.
-#   bin/php-docker 8.2 composer test
+#   bin/php-docker 8.3 composer test
 # PHP_DOCKER_ENV may name environment variables to pass through (space separated).
 set -eu
 version="${1:?usage: bin/php-docker <8.2|8.3|8.4|8.5> <command...>}"

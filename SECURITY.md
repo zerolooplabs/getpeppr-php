@@ -11,11 +11,7 @@ Include the version of `getpeppr/getpeppr-php`, the PHP version, and the steps t
 
 ## Supported versions
 
-| Version | Supported |
-|---|---|
-| 0.1.x | Yes |
-
-Fixes are released in the latest 0.x minor version.
+Security fixes are released in the latest published 0.x minor version. Use the latest patch of that version.
 
 ## What the package promises
 

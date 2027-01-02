@@ -1,5 +1,5 @@
 # Development and CI image. PHP and Composer are pinned to exact releases.
-ARG PHP_VERSION=8.2.35
+ARG PHP_VERSION=8.3.36
 FROM composer:2.10.3 AS composer
 FROM php:${PHP_VERSION}-cli
 RUN apt-get update \

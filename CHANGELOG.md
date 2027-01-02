@@ -2,6 +2,18 @@
 
 All notable changes to this package are documented here. The format follows [Keep a Changelog](https://keepachangelog.com/en/1.1.0/), and the package follows [Semantic Versioning](https://semver.org/) (0.x: the interface may still change between minor versions).
 
+## [0.3.0] - Unreleased
+
+### Changed
+
+- PHP 8.3 or later is required, as announced for the first release after 31 December 2026. Version 0.2.1 remains installable on PHP 8.2.
+- Updated the test catalogue for recipient check digits, French directory registration and provider capacity. Exception classes and method signatures are unchanged.
+
+### Fixed
+
+- A retryable response can leave the outcome of an earlier send uncertain. Exception messages now advise checking for a receipt and keeping the same request and key. A provider problem that needs support no longer suggests changing the account.
+- The [resend instructions](README.md#resending-safely) replace the advice in 0.2.0. Store the key and request atomically. A refusal on one attempt cannot rule out a previous send. Check the attempt history before correcting an invoice.
+
 ## [0.2.1] - 2026-11-18
 
 ### Fixed
@@ -20,7 +32,7 @@ All notable changes to this package are documented here. The format follows [Kee
 
 ### Fixed
 
-- Documentation: resending under the same idempotency key now follows the API contract published with GPR-1434: the same body gets the `201` of the same document (or `RetryableException` with `idempotency.concurrent_request` while an attempt is still running), never a second copy (a resend can still first meet a refusal that sends nothing, such as authentication, a rate limit or `idempotency.cache_unreadable`); a corrected invoice needs a new key, because a key stays bound to the first request sent with it. The `InvalidRequestException` row now names the request as well as the document. The README, its `catch` example and the `InvalidRequestException` and `UnreadableResponseException` docblocks say so, and the README no longer suggests deriving the key from the document.
+- Documentation: updated the idempotency examples and exception notes. The original retry advice has been superseded. Follow [Resending safely](README.md#resending-safely) for all versions.
 - Documentation: the josemmo and platform examples reuse the stored operation id instead of creating a new idempotency key at call time.
 
 ## [0.1.0] - 2026-10-31
